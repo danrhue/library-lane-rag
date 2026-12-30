@@ -386,6 +386,20 @@ def _m7_research_sources(con):
     con.commit()
 
 
+# ---- scheduled gap re-score: citation-driven gap closure, not read-triggered
+# GET /gaps re-scoring is throttled to once per TTL; a background thread also
+# runs the job every _GAP_RESCORE_TTL seconds so newly harvested/cited pages
+# close gaps on a predictable schedule even without read traffic.
+def _gap_rescore_scheduler():
+    while True:
+        try:
+            time.sleep(_GAP_RESCORE_TTL)
+            _gap_rescore_job(force=True)
+        except Exception as _e:
+            _log("gap-rescore scheduler error: %s" % str(_e)[:80])
+            time.sleep(300)
+
+
 MIGRATIONS = [
     (1, "usage_rank", _m1_usage_rank),
     (2, "meta_text_cols", _m2_meta_text_cols),
@@ -4193,10 +4207,20 @@ class Handler(BaseHTTPRequestHandler):
             synthesis = (body.get("synthesis") or "").strip()
             query = (body.get("query") or "").strip()[:200]
             # http(s) pages AND fleet:// internal syntheses are both valid
-            # cited sources; the old http-only filter silently dropped them
-            sources = [s for s in (body.get("sources") or [])
-                       if isinstance(s, str)
-                       and (s.startswith("http") or s.startswith("fleet://"))][:12]
+            # cited sources. Drops are REPORTED, never silent: malformed
+            # entries and cap overflow are surfaced to the caller.
+            _raw_sources = body.get("sources") or []
+            _valid, _dropped = [], []
+            for _su in _raw_sources:
+                if isinstance(_su, str) and (
+                        _su.startswith("http") or _su.startswith("fleet://")):
+                    _valid.append(_su)
+                else:
+                    _dropped.append(str(_su)[:80])
+            sources = _valid[:12]
+            if len(_valid) > 12:
+                _dropped.append("(cap: %d extra beyond 12)" % (len(_valid) - 12))
+                sources = _valid[:12]
             notes = (body.get("notes") or "").strip()[:2000]
             if not topic or not synthesis or len(synthesis) < 80:
                 self._json(400, {"error": "need topic + synthesis (>=80 chars)"}); return
@@ -4242,10 +4266,22 @@ class Handler(BaseHTTPRequestHandler):
                     "topic": topic, "risk": _risk["risk"],
                     "risk_flags": _risk["flags"][:4],
                     "sources_recorded": len(sources)}
+            if _dropped:
+                resp["sources_dropped"] = _dropped[:8]
+                resp["warning"] = ("%d source entries were dropped (malformed "
+                                   "or over cap); resend with valid http/fleet "
+                                   "URLs to record them" % len(_dropped))
             if not sources:
                 resp["warning"] = ("no sources recorded: send the 'sources' "
                                    "array (http or fleet:// URLs) so the "
                                    "synthesis carries provenance")
+            # cited http sources become indexed resources too: harvest them
+            # async so the pages they point at are recallable, not just rows
+            _cite_http = [x for x in sources if x.startswith("http")]
+            if _cite_http:
+                threading.Thread(target=_harvest_urls,
+                                 args=("research-citation: " + topic, _cite_http),
+                                 daemon=True).start()
             self._json(202, resp)
             return
         if u.path == "/feedback":
@@ -4341,6 +4377,9 @@ def main():
     con = _db()
     _recount(con)
     con.close()
+    # scheduled gap re-score: closes gaps as citations/harvests land, even
+    # without GET /gaps read traffic
+    threading.Thread(target=_gap_rescore_scheduler, daemon=True).start()
     _log("fleet-index listening on :%d (pages=%d)" % (LISTEN_PORT, _state["pages"]))
     srv = _FleetHTTPServer((LISTEN_HOST, LISTEN_PORT), Handler)
     srv.serve_forever()

@@ -295,6 +295,28 @@ A structured record of what each shipped change fixed or added — newest
 first. Each entry names the commit, the problem it solved, and the user-
 visible effect.
 
+### 2026-12-30 — provenance completeness layer · fleetdex
+
+**Problem.** The sources fix recorded cited URLs, but drops were still
+silent at the edges: entries beyond the 12-source cap or malformed strings
+were filtered without a word, and cited pages were only recorded as rows -
+never indexed as recallable resources themselves.
+
+**Fixed / added:**
+
+- `/ingest/research` now reports every dropped source entry in
+  `sources_dropped` (malformed entries plus a cap-overflow note) alongside
+  the warning, so no source can disappear without the caller knowing.
+- Cited http sources are harvested asynchronously at ingest time: the pages
+  they point at become indexed, recallable resources, not just provenance
+  rows.
+- A scheduled background gap re-score (every `FLEETDEX_GAP_RESCORE_TTL`,
+  default 6h) closes gaps as citations and harvests land, independent of
+  `GET /gaps` read traffic.
+
+**Effect.** Every relevant source is accounted for: recorded structurally,
+reported when dropped, indexed when citable, and gaps close on a schedule.
+
 ### 2026-12-30 — research provenance persistence · fleetdex
 
 **Problem.** Research syntheses stored via `/ingest/research` recorded their
