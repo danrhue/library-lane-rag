@@ -255,6 +255,10 @@ EXPLORE_EPSILON = float(os.environ.get("AGG_EXPLORE_EPSILON", "0.15"))
 # unbiased (otherwise the learned TIER_ORDER starves lower tiers,
 # since the cascade returns on the first clean hit).
 SAMPLE_RATE = float(os.environ.get("AGG_SAMPLE_RATE", "0.5"))
+# diversification: after the winning tier answers, also probe this many
+# additional tiers (fewest-trials first) and MERGE their results, so
+# identical queries exercise several engines and tier stats stay spread.
+_DIVERSE_TIERS = int(os.environ.get("AGG_DIVERSE_TIERS", "2"))
 # --- Thompson sampling tier selection ------------------------------------
 # Each tier is a Beta(alpha=1+hits, beta=1+misses) arm. Per query we sample
 # each arm's posterior and order tiers by the sample: balances explore
@@ -1078,6 +1082,9 @@ def search(q):
                               "unresponsive": unresp, "ms": int(ms)})
                 # keep the best clean (non-degraded) result; remember a degraded one as fallback
                 if not degraded:
+                    results = _diverse_merge(q, {"tier": tier_name, "results": results,
+                                                 "query": q, "quality": qscore},
+                                             tried)["results"]
                     _log_event({"ts": int(time.time()), "q": q, "tier": tier_name, "n": len(results),
                                 "degraded": False, "quality": qscore, "qbreak": qbreak, "tried": tried,
                                 "results_preview": _results_preview(results)})
@@ -1170,6 +1177,68 @@ def search_prefer(q, prefer):
                 pass
     # preferred tier didn't give a clean hit: normal cascade
     return search(q)
+
+def _result_url(r):
+    """Defensive URL extraction: a malformed tier can leak a bare string
+    into the results list; normalize so merges never crash."""
+    if isinstance(r, dict):
+        return (r.get("url") or "").rstrip("/")
+    if isinstance(r, str):
+        return r.rstrip("/")
+    return ""
+
+
+def _diverse_merge(q, base, tried):
+    """Probe extra tiers and merge their results into base so the response
+    is diversified across engines. Fewest-trials-first keeps exposure fair;
+    unhealthy tiers are retried only after a cooldown."""
+    if _DIVERSE_TIERS <= 0:
+        return base
+    have = {base.get("tier")}
+    now = time.time()
+    retry_after = float(os.environ.get("AGG_RETRY_AFTER_UNHEALTHY", "300"))
+    cands = []
+    for t in TIER_NAMES:
+        if t in have:
+            continue
+        h = TIER_HEALTH[t]
+        if not h["healthy"] and now - h.get("last_fail", 0) < retry_after:
+            continue
+        cands.append(t)
+    cands.sort(key=lambda t: TIER_HEALTH[t].get("tries", 0))
+    out = list(base.get("results", []))
+    seen_urls = {_result_url(r) for r in out}
+    for t in cands[:_DIVERSE_TIERS]:
+        _TIER_META.clear()
+        try:
+            res = TIER_FUNCS[t](q)
+        except Exception:
+            res = None
+        if not res or len(res) < 2 or _TIER_META.get("degraded"):
+            continue
+        qscore, _qb = _score_results(res, q)
+        for r in res:
+            _engs = r.get("engines") or ([r.get("engine")] if r.get("engine") else [])
+            for _en in _engs:
+                _record_engine(_en, True, qscore, 0)
+        if RANK_ENABLED:
+            _record(t, True, len(res), 0, quality=qscore)
+        for r in res[:8]:
+            if not isinstance(r, dict):
+                continue
+            u = _result_url(r)
+            if u and u in seen_urls:
+                continue
+            if u:
+                seen_urls.add(u)
+            r = dict(r)
+            r["source"] = (r.get("source") or "") + "+" + t
+            out.append(r)
+        tried.append({"tier": t, "diverse": True, "n": len(res)})
+    base["results"] = out
+    base["diversified"] = len(tried) > 1
+    return base
+
 
 def search_rotational(q, prefer=None):
     """Rotational sampling: pick ONE random PC, pick ONE random tier/engine as
@@ -1520,11 +1589,11 @@ class Handler(BaseHTTPRequestHandler):
             if fdx_hits:
                 seen = set()
                 for r in res_list:
-                    u = (r.get("url") or "").rstrip("/")
+                    u = _result_url(r)
                     if u:
                         seen.add(u)
                 fdx_new = [r for r in fdx_hits
-                           if (r.get("url") or "").rstrip("/") not in seen]
+                           if _result_url(r) not in seen]
                 result["results"] = fdx_new + res_list
                 res_list = result["results"]
             # --- harvest: feed web results back into fleetdex (async, capped) ---

@@ -280,11 +280,39 @@ selected by measurement.
 ./run_tests.sh          # unittest discovery over tests/
 ```
 
+## Commit hygiene (hard rule)
+
+Never commit personal information or infrastructure addresses: no private/LAN IP
+addresses (192.168.x.x, 10.x.x.x, 172.16-31.x.x), no personal hostnames, no
+emails/tokens/keys, and no engine-config files containing network topology.
+This repo ships mechanisms only. Before every commit, scan the staged diff:
+`git diff --cached | grep -E '192\.168|10\.[0-9]+\.|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]|@gmail|ghp_|PRIVATE KEY'`
+must return nothing. Loopback (127.0.0.1) defaults are acceptable.
+
 ## Changelog
 
 A structured record of what each shipped change fixed or added — newest
 first. Each entry names the commit, the problem it solved, and the user-
 visible effect.
+
+### 2026-12-30 — tier diversification + crash guard · search-aggregator
+
+**Problem.** The cascade returned on the first clean hit, so the highest-success
+tier answered nearly every query while lower tiers starved; a malformed tier
+result (bare string instead of dict) could also crash the response merge.
+
+**Fixed / added:**
+
+- `AGG_DIVERSE_TIERS` (default 2): after the winning tier answers, probe this
+  many additional tiers - fewest-trials-first, unhealthy tiers retried only
+  after cooldown - and merge their clean results into the response, recording
+  per-tier stats for each. A persisted per-tier `tries` counter keeps fairness
+  across restarts. Set `AGG_DIVERSE_TIERS=0` to revert to single-tier behavior.
+- Defensive `_result_url()` normalization so a non-dict entry from any tier
+  can no longer crash the curated-index merge handler.
+
+**Effect.** Identical queries now exercise multiple tiers and return merged,
+diversified results; engine exposure spreads instead of concentrating.
 
 ### 2026-12-30 — `b8b2353` · Fleetdex gap feed: lazy re-scoring
 
