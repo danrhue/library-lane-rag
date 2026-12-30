@@ -227,7 +227,7 @@ def _log(msg):
 # statements in _db(). Each entry: (version, name, fn). fn(con) performs the
 # change and must be safe to re-run. PRAGMA user_version tracks the applied
 # version; migrate() applies pending migrations in order and stamps each.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def _m1_usage_rank(con):
@@ -348,6 +348,44 @@ def _m6_meta_quality(con):
         con.execute("ALTER TABLE meta ADD COLUMN quality TEXT DEFAULT ''")
 
 
+def _m7_research_sources(con):
+    """Structured provenance for research syntheses: one row per source
+    URL cited by an /ingest/research page. Backfills from the prose
+    'Sources consulted' section of existing research pages."""
+    con.execute("CREATE TABLE IF NOT EXISTS research_sources ("
+                "url TEXT NOT NULL, source_url TEXT NOT NULL, "
+                "ts INTEGER DEFAULT 0, PRIMARY KEY (url, source_url))")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_rs_url ON research_sources(url)")
+    # backfill: parse 'Sources consulted' bullet sections out of page bodies
+    try:
+        n = con.execute("SELECT COUNT(*) FROM research_sources").fetchone()[0]
+        if n == 0:
+            rows = con.execute(
+                "SELECT p.url, p.body FROM pages p "
+                "WHERE p.url LIKE 'fleet://research/%'").fetchall()
+            import time as _t
+            now = int(_t.time())
+            for purl, pbody in rows:
+                if not pbody or "Sources consulted:" not in pbody:
+                    continue
+                sec = pbody.split("Sources consulted:", 1)[1]
+                # section runs until 'Analyst notes:' or end of body
+                for stop in ("Analyst notes:",):
+                    if stop in sec:
+                        sec = sec.split(stop, 1)[0]
+                for line in sec.splitlines():
+                    line = line.strip()
+                    if line.startswith("- "):
+                        su = line[2:].strip()
+                        if su:
+                            con.execute("INSERT OR IGNORE INTO research_sources "
+                                        "(url, source_url, ts) VALUES (?,?,?)",
+                                        (purl, su, now))
+    except Exception:
+        pass
+    con.commit()
+
+
 MIGRATIONS = [
     (1, "usage_rank", _m1_usage_rank),
     (2, "meta_text_cols", _m2_meta_text_cols),
@@ -355,6 +393,7 @@ MIGRATIONS = [
     (4, "code_search", _m4_code_search),
     (5, "lineage", _m5_lineage),
     (6, "meta_quality", _m6_meta_quality),
+    (7, "research_sources", _m7_research_sources),
 ]
 
 
@@ -4153,7 +4192,11 @@ class Handler(BaseHTTPRequestHandler):
             topic = (body.get("topic") or "").strip()[:200]
             synthesis = (body.get("synthesis") or "").strip()
             query = (body.get("query") or "").strip()[:200]
-            sources = [s for s in (body.get("sources") or []) if isinstance(s, str) and s.startswith("http")][:12]
+            # http(s) pages AND fleet:// internal syntheses are both valid
+            # cited sources; the old http-only filter silently dropped them
+            sources = [s for s in (body.get("sources") or [])
+                       if isinstance(s, str)
+                       and (s.startswith("http") or s.startswith("fleet://"))][:12]
             notes = (body.get("notes") or "").strip()[:2000]
             if not topic or not synthesis or len(synthesis) < 80:
                 self._json(400, {"error": "need topic + synthesis (>=80 chars)"}); return
@@ -4181,12 +4224,29 @@ class Handler(BaseHTTPRequestHandler):
                             (url, title, full[:BODY_CAP], "research"))
                 stored = True
             _risk = _risk_flag(con, url, full)
+            # structured provenance: one row per cited source (re-ingest of
+            # the same slug replaces its rows, keeping the table in sync)
+            try:
+                con.execute("DELETE FROM research_sources WHERE url=?", (url,))
+                _now = int(time.time())
+                for _su in sources:
+                    con.execute("INSERT OR IGNORE INTO research_sources "
+                                "(url, source_url, ts) VALUES (?,?,?)",
+                                (url, _su, _now))
+            except Exception:
+                pass
             con.commit()
             _recount(con)
             con.close()
-            self._json(202, {"ok": True, "url": url, "stored": bool(stored),
-                             "topic": topic, "risk": _risk["risk"],
-                             "risk_flags": _risk["flags"][:4]})
+            resp = {"ok": True, "url": url, "stored": bool(stored),
+                    "topic": topic, "risk": _risk["risk"],
+                    "risk_flags": _risk["flags"][:4],
+                    "sources_recorded": len(sources)}
+            if not sources:
+                resp["warning"] = ("no sources recorded: send the 'sources' "
+                                   "array (http or fleet:// URLs) so the "
+                                   "synthesis carries provenance")
+            self._json(202, resp)
             return
         if u.path == "/feedback":
             """LLM feedback: which search results were actually useful.

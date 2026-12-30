@@ -295,6 +295,30 @@ A structured record of what each shipped change fixed or added — newest
 first. Each entry names the commit, the problem it solved, and the user-
 visible effect.
 
+### 2026-12-30 — research provenance persistence · fleetdex
+
+**Problem.** Research syntheses stored via `/ingest/research` recorded their
+sources only as prose inside the page body, and the source filter silently
+dropped non-http URLs. Syntheses ingested without a sources array became
+permanent sourceless pages with no warning; sources were not queryable,
+not structured, and lost on re-index.
+
+**Fixed / added:**
+
+- New schema migration creates a `research_sources(url, source_url, ts)`
+  table: one row per cited source per synthesis. Existing pages are
+  backfilled by parsing their "Sources consulted" sections.
+- `/ingest/research` now accepts `fleet://` internal synthesis URLs as
+  citable sources (previously filtered out), persists each cited source
+  into the table on every ingest (re-ingest of a slug replaces its rows),
+  and returns `sources_recorded` in the response.
+- Ingests with an empty sources array now return a warning telling the
+  caller provenance is missing, instead of failing silently.
+
+**Effect.** Research provenance is structured and queryable: which sources
+backed a synthesis can be retrieved programmatically, fleet-internal
+citations are preserved, and silent source loss is impossible.
+
 ### 2026-12-30 — exploration-strategy review · research note
 
 **Problem.** Merge-diversification fixes tier starvation, but is it the best
