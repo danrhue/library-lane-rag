@@ -38,6 +38,18 @@ optional embedding stack adds semantic recall):
                     └────────────────────┘
 ```
 
+## What it looks like
+
+The monitoring console is a single dark-themed page with two views.
+
+**Fleet Search** — node health, per-tier grades, engine stats, and the live activity feed:
+
+![Fleet Search view: node health, tier grades, engines, and the activity feed](docs/img/screenshot-search.png)
+
+**Fleetdex** — the private index console: search, absorbed pages, coverage gaps, and KPIs:
+
+![Fleetdex view: search, pages, gaps, and KPIs](docs/img/screenshot-fleetdex.png)
+
 ## Layout
 
 | Path | What it is |
