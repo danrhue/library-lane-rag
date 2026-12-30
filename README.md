@@ -219,6 +219,8 @@ grounded for the model.
 
 ## How it builds quality searches from keywords
 
+![Query assembly: one keyword input fans out into expanded, decomposed, and rewritten phrasings, tried across tiers in learned order, scored by term coverage, with winners remembered](docs/img/query-assembly.png)
+
 A raw keyword string is a weak search input: engines rank differently, one
 engine's misses are another's hits, and a single phrasing can miss an entire
 result class. The aggregator does not fire the query once — it **manufactures
