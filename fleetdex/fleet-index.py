@@ -2045,6 +2045,129 @@ def mine_query_variants(min_hits=2):
             pass
     return out
 
+# ---- gap re-scoring: keep the gaps feed honest against the live index ----
+# A gap row is recorded when a search came up thin. Over time the index grows
+# and previously-unanswerable queries become answerable, so a gap row must be
+# re-checked against the CURRENT index instead of frozen at record time.
+_GAP_RESCORE_TTL = int(os.environ.get("FLEETDEX_GAP_RESCORE_TTL", "21600"))
+_GAP_RESCORE_BATCH = int(os.environ.get("FLEETDEX_GAP_RESCORE_BATCH", "5"))
+_GAP_RESCORE_LOCK = threading.Lock()
+_GAP_RESCORE_LAST = {"ts": 0.0}
+_GAP_RESCORING_ACTIVE = threading.local()
+
+
+def _gap_lexicon_covered(con, q):
+    """True when the CURRENT pages table can answer q lexically (every
+    meaningful token matched). Cheap FTS probe used by the re-scorer."""
+    toks, toks_core = _query_toks(q)
+    core = toks_core or toks
+    if not core:
+        return False
+    expr = " AND ".join('"%s"' % t for t in core)
+    try:
+        row = con.execute("SELECT 1 FROM pages WHERE pages MATCH ? LIMIT 1",
+                          (expr,)).fetchone()
+        return row is not None
+    except Exception:
+        return False
+
+
+def _gap_best_hit(con, q, limit=3):
+    """Best current hit for a gap query: (score, title) via the hybrid
+    query() ladder, falling back to a strict-AND FTS probe when the staged
+    relaxation finds nothing. bm25() returns negative-is-better; normalised
+    to a positive magnitude. Returns (0.0, None) when nothing matches."""
+    rows = []
+    try:
+        rows = query(q, limit)
+    except Exception as e:
+        _log("gap-rescore query error: %s" % str(e)[:80])
+    # query() returns dicts ({"title","url",...}) after the final ranking
+    # stages; tolerate tuple rows too for internal callers.
+    title = None
+    for r in rows:
+        if isinstance(r, dict):
+            title = r.get("title") or r.get("url")
+        elif len(r) >= 2:
+            title = r[1] or r[0]
+        if title:
+            break
+    # lexical probe: AND over meaningful tokens; when that finds nothing but
+    # query() did (staged relaxation / vector fusion), retry with OR so the
+    # reported score is a real bm25 magnitude rather than a placeholder.
+    toks, toks_core = _query_toks(q)
+    core = toks_core or toks
+    if not core:
+        return (1.0, title) if title else (0.0, None)
+    for expr in (' AND '.join('"%s"' % t for t in core),
+                 ' OR '.join('"%s"' % t for t in core)):
+        try:
+            r = con.execute(
+                "SELECT title, bm25(pages, ?, 1.0) FROM pages WHERE pages MATCH ? "
+                "ORDER BY bm25(pages, ?, 1.0) LIMIT 1",
+                (_BM25_TITLE_W, expr, _BM25_TITLE_W)).fetchone()
+        except Exception:
+            r = None
+        if r:
+            return (round(abs(float(r[1] or 0.0)), 4), r[0] or title)
+    if title:
+        # query() had hits (synonym relaxation / vector fusion) but the
+        # strict probe missed: still covered -- nominal score, found title
+        return (1.0, title)
+    return (0.0, None)
+
+
+def _gap_rescore_one(con, q):
+    """Re-score one gap row against the current index. When the query is now
+    covered (a real hit exists), delete the row: the gap is closed by the
+    index itself. Otherwise persist the fresh best_score/best_title.
+    Returns True when the row was removed."""
+    score, title = _gap_best_hit(con, q)
+    if title:
+        con.execute("DELETE FROM gaps WHERE query=?", (q,))
+        con.commit()  # release the write lock before the next row's query()
+        _log("gap-rescore: pruned %r (now covered: score=%.3f title=%r)"
+             % (q[:60], score or 0.0, (title or "")[:60]))
+        return True
+    con.execute("UPDATE gaps SET best_score=?, best_title=NULL WHERE query=?",
+                (score or 0.0, q))
+    con.commit()
+    return False
+
+
+def _gap_rescore_job(force=False, limit=None):
+    """Re-score up to `limit` gap rows (default: batch size) against the
+    live index. Throttled by TTL so read traffic cannot fan out unbounded
+    work; force=True bypasses the throttle (admin/explicit trigger)."""
+    now = time.time()
+    if not force:
+        with _GAP_RESCORE_LOCK:
+            if now - _GAP_RESCORE_LAST["ts"] < _GAP_RESCORE_TTL:
+                return {"skipped": True, "reason": "ttl"}
+            _GAP_RESCORE_LAST["ts"] = now
+    n = limit or _GAP_RESCORE_BATCH
+    _GAP_RESCORING_ACTIVE.on = True
+    con = _db()
+    try:
+        rows = con.execute(
+            "SELECT query FROM gaps ORDER BY hits DESC, last_ts DESC LIMIT ?",
+            (n,)).fetchall()
+        pruned = 0
+        for (gq,) in rows:
+            try:
+                if _gap_rescore_one(con, gq):
+                    pruned += 1
+            except Exception as e:
+                _log("gap-rescore row error (%r): %s" % (gq[:40], str(e)[:80]))
+        con.commit()
+        _recount(con)
+        _log("gap-rescore job: %d rows checked, %d pruned" % (len(rows), pruned))
+        return {"checked": len(rows), "pruned": pruned}
+    finally:
+        _GAP_RESCORING_ACTIVE.on = False
+        con.close()
+
+
 def _record_gap(q, toks, rows):
     """Log queries the index could not answer WELL. Two signals:
     - zero results (hard gap), or
@@ -2052,6 +2175,8 @@ def _record_gap(q, toks, rows):
       repeated weak searches accumulate a hit counter so the gaps feed
       stays useful for crawl prioritization. BM25 thresholds stay out of
       this: small-index scores are unreliable."""
+    if getattr(_GAP_RESCORING_ACTIVE, "on", False):
+        return  # re-scoring pass: never feed the gap recorder with itself
     meaningful = [t for t in toks if t not in _GAP_STOPWORDS]
     if not meaningful:
         return
@@ -3798,6 +3923,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path == "/gaps":
             limit = int(p.get("limit", ["50"])[0] or 50)
+            # lazy re-score: refresh stale gap rows against the current index
+            # before serving (TTL-throttled; ?refresh=1 forces a batch pass)
+            try:
+                _force_rs = p.get("refresh", [""])[0] in ("1", "true")
+                _gap_rescore_job(force=_force_rs)
+            except Exception as _rs_e:
+                _log("gap-rescore on read error: %s" % str(_rs_e)[:80])
             con = _db()
             rows = con.execute(
                 "SELECT query, hits, best_score, best_title, last_ts "
@@ -3894,6 +4026,64 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"ok": False, "msg": "text required"}); return
             ok, msg = _admin_edit(eu, etitle, etext)
             self._json(200 if ok else 400, {"ok": ok, "msg": msg})
+            return
+        if u.path == "/gaps/resolve":
+            # tokenless gap resolution for workstreams: close rows that the
+            # index now covers. Body:
+            #   {mode: "auto"|"delete"|"rescore", query?: str, limit?: int}
+            #   auto    -- re-score top rows (default top 20 by hits), prune
+            #              covered ones, persist fresh best_score/best_title
+            #   delete  -- remove the named query outright (coined brand names)
+            #   rescore -- update scores/titles only, never prune
+            rq = (body.get("query") or "").strip()[:200]
+            rmode = (body.get("mode") or "auto").strip().lower()
+            if rmode not in ("auto", "delete", "rescore"):
+                self._json(400, {"ok": False, "msg": "mode must be auto|delete|rescore"}); return
+            rlim = sec.clamp_int(body.get("limit", 20), 1, 200, 20)
+            con = _db()
+            try:
+                if rmode == "delete":
+                    if not rq:
+                        self._json(400, {"ok": False, "msg": "query required for delete"}); return
+                    cur = con.execute("DELETE FROM gaps WHERE query=?", (rq,))
+                    con.commit()
+                    out = {"ok": True, "mode": "delete", "removed": cur.rowcount,
+                           "query": rq}
+                else:
+                    if rq:
+                        targets = [rq]
+                    else:
+                        targets = [r[0] for r in con.execute(
+                            "SELECT query FROM gaps ORDER BY hits DESC, last_ts DESC LIMIT ?",
+                            (rlim,)).fetchall()]
+                    pruned = scored = 0
+                    _GAP_RESCORING_ACTIVE.on = True
+                    for gq in targets:
+                        try:
+                            if rmode == "rescore":
+                                score, title = _gap_best_hit(con, gq)
+                                con.execute(
+                                    "UPDATE gaps SET best_score=?, best_title=? WHERE query=?",
+                                    (score or 0.0, title, gq))
+                                con.commit()
+                                if title:
+                                    pruned += 1  # would-be-covered, reported
+                            elif _gap_rescore_one(con, gq):
+                                pruned += 1
+                            else:
+                                scored += 1
+                        except Exception as e:
+                            _log("gaps/resolve row error (%r): %s" % (gq[:40], str(e)[:80]))
+                    con.commit()
+                    _GAP_RESCORING_ACTIVE.on = False
+                    _recount(con)
+                    _log("gaps/resolve: %d targets, %d pruned, %d re-scored"
+                         % (len(targets), pruned, scored))
+                    out = {"ok": True, "mode": rmode, "targets": len(targets),
+                           "pruned": pruned, "scored": scored}
+            finally:
+                con.close()
+            self._json(200, out)
             return
         if u.path == "/harvest":
             q = (body.get("query") or "").strip()[:200]
@@ -4011,7 +4201,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(it, dict):
                     continue
                 url = (it.get("url") or "").strip()
-                if not url.startswith("http"):
+                # http(s) pages and fleet:// internal syntheses are both
+                # valid ranking signals
+                if not (url.startswith("http") or url.startswith("fleet://")):
                     continue
                 rk = it.get("rank")
                 if not isinstance(rk, int):
@@ -4053,9 +4245,11 @@ class Handler(BaseHTTPRequestHandler):
                     pass
             con.commit()
             con.close()
-            # ingest only the confirmed-useful pages
-            if entries:
-                threading.Thread(target=_harvest_urls, args=(q, [e["url"] for e in entries]),
+            # ingest only the confirmed-useful pages (http only; fleet://
+            # internal URLs are ranking signals, not crawlable pages)
+            http_entries = [e["url"] for e in entries if e["url"].startswith("http")]
+            if http_entries:
+                threading.Thread(target=_harvest_urls, args=(q, http_entries),
                                  daemon=True).start()
             self._json(202, {"accepted": len(entries), "skipped": len(skipped),
                              "query": q, "mode": "feedback-curation"})
