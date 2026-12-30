@@ -280,6 +280,42 @@ selected by measurement.
 ./run_tests.sh          # unittest discovery over tests/
 ```
 
+## Changelog
+
+A structured record of what each shipped change fixed or added — newest
+first. Each entry names the commit, the problem it solved, and the user-
+visible effect.
+
+### 2026-12-30 — `b8b2353` · Fleetdex gap feed: lazy re-scoring
+
+**Problem.** Gap rows (queries the index could not answer) were scored once
+at record time and never re-checked. As the index grew, previously-unanswerable
+queries became answerable, but their rows stayed frozen at `best_score: null`
+forever — the gaps feed accumulated stale entries that no longer represented
+missing content, and there was no API to close them.
+
+**Fixed / added:**
+
+- `GET /gaps` now lazily re-scores rows against the live index before serving:
+  covered queries are pruned automatically, survivors get fresh
+  `best_score`/`best_title` persisted. TTL-throttled (env-tunable
+  `FLEETDEX_GAP_RESCORE_TTL`, default 6h; `FLEETDEX_GAP_RESCORE_BATCH`,
+  default 5); `?refresh=1` forces a batch pass.
+- New tokenless `POST /gaps/resolve` for workstreams to close rows directly:
+  `{"mode":"auto"}` re-scores and prunes covered rows, `{"mode":"delete",
+  "query":"..."}` removes a coined/unanswerable query outright,
+  `{"mode":"rescore"}` updates scores without pruning.
+- Re-scoring passes are guarded (thread-local) so the gap recorder is never
+  fed by its own re-score queries, and each row commits immediately to avoid
+  write-lock contention with concurrent readers.
+- `/feedback` now accepts `fleet://` internal synthesis URLs in `used` as
+  ranking signals (previously rejected); they are excluded from the web
+  harvester since they are not crawlable pages.
+
+**Effect.** The gaps feed stays honest: covered gaps disappear on their own,
+remaining rows carry current scores, and unanswerable coined queries can be
+closed explicitly instead of lingering forever.
+
 ## Support
 
 If this saves you time, you can support its maintenance:
