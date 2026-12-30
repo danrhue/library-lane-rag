@@ -217,6 +217,53 @@ recalling a chunk mid-task, the source looks the way it was meant to look —
 formatted, structured, and trustworthy. Your library is beautiful for you and
 grounded for the model.
 
+## How it builds quality searches from keywords
+
+A raw keyword string is a weak search input: engines rank differently, one
+engine's misses are another's hits, and a single phrasing can miss an entire
+result class. The aggregator does not fire the query once — it **manufactures
+better queries from the keywords the AI produced**, then lets measured results
+decide which phrasing worked.
+
+The pipeline, per search:
+
+1. **Tokenize & stem.** The query is split into topical tokens (stopwords
+   dropped), and a crude inflection stripper aligns variants
+   (`running→run`, `cities→city`, `computers→computer`). Stemmed forms match
+   results the raw words would miss.
+
+2. **Generate distinct phrasings** (up to 4, deduped, never the input itself):
+   - **Expansion** — synonym swap per term from a curated synonym map
+     (`car→vehicle/automobile`, `fast→quick/rapid`, `buy→purchase/shop`).
+     Each swap produces a genuinely different search intent.
+   - **Decomposition** — compound queries split on connectives
+     (`and / or / vs / ,`) into independent subqueries, each searched on its
+     own; a two-part question gets two chances instead of one muddled search.
+   - **Rewriting** — canonical token order plus stemmed forms, an
+     intent-preserving rephrasing that hits different index orderings.
+
+3. **Try tiers in learned order.** Each engine/tier is a bandit arm:
+   Thompson sampling over its hit/miss history proposes the order, with a
+   small explore chance so unproven tiers are not starved. Historically
+   strong engines go first; a tier that misses moves down automatically.
+
+4. **Score what comes back.** Every result set is graded by *term coverage*:
+   what fraction of the query's topical tokens (raw, stemmed, or synonym)
+   actually appear in each result's title/snippet/URL. An average below the
+   relevance floor counts the tier as a **miss** — the garbage it served is
+   recorded against its stats — and the cascade moves to the next phrasing
+   and tier instead of returning off-topic junk.
+
+5. **Learn.** Hits, result counts, and latencies feed the tier ranking
+   (EWMA-smoothed, sample-size-shrunk so tiny histories can't top the board)
+   and the query-term relevance stats. The same query asked tomorrow is
+   routed to whatever actually answered it best yesterday.
+
+The net effect: one keyword input becomes a family of searches — expanded,
+decomposed, rewritten — evaluated against real results, with the winners
+remembered. Quality searches are not written by hand; they are assembled and
+selected by measurement.
+
 ## Security notes
 
 - Set `FLEET_INDEX_TOKEN` in anything reachable beyond localhost; auth-disabled
