@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#131a24"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1c2530" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#grid)" opacity="0.5"/>
+
+  <!-- logo mark: an open book / lane -->
+  <g transform="translate(560,64)">
+    <rect x="0" y="0" width="160" height="110" rx="14" fill="#161b22" stroke="#30363d"/>
+    <path d="M 80 18 L 80 92" stroke="#30363d" stroke-width="2"/>
+    <path d="M 22 26 Q 50 18 76 26 L 76 88 Q 50 80 22 88 Z" fill="#1f6feb" opacity="0.85"/>
+    <path d="M 138 26 Q 110 18 84 26 L 84 88 Q 110 80 138 88 Z" fill="#3fb950" opacity="0.85"/>
+    <line x1="32" y1="40" x2="66" y2="40" stroke="#0d1117" stroke-width="3" stroke-linecap="round"/>
+    <line x1="32" y1="52" x2="66" y2="52" stroke="#0d1117" stroke-width="3" stroke-linecap="round"/>
+    <line x1="32" y1="64" x2="58" y2="64" stroke="#0d1117" stroke-width="3" stroke-linecap="round"/>
+    <line x1="94" y1="40" x2="128" y2="40" stroke="#0d1117" stroke-width="3" stroke-linecap="round"/>
+    <line x1="94" y1="52" x2="128" y2="52" stroke="#0d1117" stroke-width="3" stroke-linecap="round"/>
+    <line x1="94" y1="64" x2="120" y2="64" stroke="#0d1117" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <!-- headline -->
+  <text x="640" y="270" text-anchor="middle" fill="#e6edf3" font-size="52" font-weight="700">Your AI's library.</text>
+  <text x="640" y="336" text-anchor="middle" fill="#58a6ff" font-size="52" font-weight="700">Checked in milliseconds.</text>
+
+  <!-- tagline -->
+  <text x="640" y="392" text-anchor="middle" fill="#8b949e" font-size="20">Self-hosted search aggregation + curated-source RAG — mechanisms only.</text>
+  <text x="640" y="422" text-anchor="middle" fill="#8b949e" font-size="16">Hybrid FTS5 + vector recall · code &amp; tables preserved · bring your own engines</text>
+
+  <!-- topic pills -->
+  <g font-size="15" font-family="monospace">
+    <rect x="290" y="470" width="120" height="34" rx="17" fill="#161b22" stroke="#30363d"/>
+    <text x="350" y="492" text-anchor="middle" fill="#58a6ff">rag</text>
+    <rect x="422" y="470" width="150" height="34" rx="17" fill="#161b22" stroke="#30363d"/>
+    <text x="497" y="492" text-anchor="middle" fill="#58a6ff">self-hosted</text>
+    <rect x="584" y="470" width="130" height="34" rx="17" fill="#161b22" stroke="#30363d"/>
+    <text x="649" y="492" text-anchor="middle" fill="#58a6ff">search</text>
+    <rect x="726" y="470" width="140" height="34" rx="17" fill="#161b22" stroke="#30363d"/>
+    <text x="796" y="492" text-anchor="middle" fill="#58a6ff">retrieval</text>
+    <rect x="878" y="470" width="112" height="34" rx="17" fill="#161b22" stroke="#30363d"/>
+    <text x="934" y="492" text-anchor="middle" fill="#58a6ff">sqlite</text>
+  </g>
+
+  <!-- footer -->
+  <text x="640" y="560" text-anchor="middle" fill="#6e7681" font-size="15">library-lane-rag · MIT · pure Python, no frameworks</text>
+</svg>
