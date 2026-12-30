@@ -50,6 +50,10 @@ The monitoring console is a single dark-themed page with two views.
 
 ![Fleetdex view: search, pages, gaps, and KPIs](docs/img/console-fleetdex.png)
 
+**Source popup** — open any indexed page and see the rebuilt structure: preserved code fences, markdown tables, nested lists, and reflowed prose — the same structure recall returns to the AI:
+
+![Source popup: rebuilt page view with intact code block, markdown table, and nested list](docs/img/console-source-popup.png)
+
 ## Layout
 
 | Path | What it is |
