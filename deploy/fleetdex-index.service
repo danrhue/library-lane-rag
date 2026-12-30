@@ -1,0 +1,16 @@
+[Unit]
+Description=Fleetdex curated-source index (:8895)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/fleet-search-stack/fleetdex
+# REQUIRED beyond localhost - empty disables write auth:
+#Environment=FLEET_INDEX_TOKEN=change-me
+Environment=FLEET_INDEX_PORT=8895
+ExecStart=/usr/bin/python3 /opt/fleet-search-stack/fleetdex/fleet-index.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

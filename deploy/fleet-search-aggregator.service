@@ -1,0 +1,27 @@
+[Unit]
+Description=Fleet search aggregator (multi-tier failover, :8890)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fleetagg
+WorkingDirectory=/opt/fleet-search-stack/search-aggregator
+# Engines you run locally:
+Environment=AGGREGATOR_SEARXNG=http://127.0.0.1:8888
+# Your private index:
+Environment=AGGREGATOR_OWNINDEX=http://127.0.0.1:8895
+# Cross-node fan-out (JSON [[name, ip, peer_port], ...]; empty = single node):
+#Environment=AGGREGATOR_PEERS=[["node1","10.0.0.1",8901]]
+Environment=AGGREGATOR_STATE_FILE=/var/lib/fleetagg/aggregator-state.json
+Environment=AGGREGATOR_EVENTS_ARCHIVE=/var/lib/fleetagg/aggregator-events.jsonl
+ExecStart=/usr/bin/python3 /opt/fleet-search-stack/search-aggregator/search-aggregator.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/fleetagg
+
+[Install]
+WantedBy=multi-user.target

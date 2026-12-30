@@ -1,0 +1,16 @@
+[Unit]
+Description=Fleet search monitoring dashboard (:8899)
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=DASH_PORT=8899
+Environment=DASH_FLEETDEX=http://127.0.0.1:8895
+# Nodes to poll for health (JSON [[name, ip], ...]):
+#Environment=DASH_NODES=[["node1","10.0.0.1"]]
+ExecStart=/usr/bin/python3 /opt/fleet-search-stack/dashboard.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

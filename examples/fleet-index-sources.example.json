@@ -1,0 +1,22 @@
+{
+  "sources": [
+    {
+      "name": "sqlite-docs",
+      "kind": "list",
+      "urls": [
+        "https://www.sqlite.org/docs.html",
+        "https://www.sqlite.org/fts5.html"
+      ],
+      "max_pages": 20
+    },
+    {
+      "name": "python-docs",
+      "kind": "list",
+      "urls": [
+        "https://docs.python.org/3/library/sqlite3.html",
+        "https://docs.python.org/3/library/http.server.html"
+      ],
+      "max_pages": 20
+    }
+  ]
+}

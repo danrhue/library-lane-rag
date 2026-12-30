@@ -1,0 +1,20 @@
+# never ship index content, telemetry history, or secrets
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+aggregator-state.json
+aggregator-events.jsonl
+.fleet_token
+*fleet-index-sources.json
+!examples/*.example.json
+dedup-*.json
+purge-*.json
+quality-audit-*.json
+reextract-*.json
+sweep-queries.json
+*.log
+*.bak*
+__pycache__/
+*.pyc
+.venv/

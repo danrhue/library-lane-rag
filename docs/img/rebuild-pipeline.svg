@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="560" viewBox="0 0 1040 560" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d1117"/>
+      <stop offset="1" stop-color="#10151c"/>
+    </linearGradient>
+  </defs>
+  <rect width="1040" height="560" fill="url(#bg)"/>
+  <text x="520" y="42" text-anchor="middle" fill="#e6edf3" font-size="21" font-weight="600">Every source is rebuilt for the reader — not just the model</text>
+  <text x="520" y="66" text-anchor="middle" fill="#8b949e" font-size="13">raw crawl → structure-preserving extraction → one library, two readers</text>
+  <rect x="30" y="95" width="270" height="330" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="165" y="122" text-anchor="middle" fill="#f85149" font-size="14" font-weight="600">RAW CRAWL</text>
+  <rect x="48" y="138" width="234" height="266" rx="6" fill="#0d1117" stroke="#21262d"/>
+  <text x="60" y="162" fill="#6e7681" font-size="11" font-family="monospace">&lt;div class="wrap"&gt;</text>
+  <text x="60" y="180" fill="#6e7681" font-size="11" font-family="monospace">  cookie banner… nav…</text>
+  <text x="60" y="198" fill="#f85149" font-size="11" font-family="monospace">  &lt;table&gt;&lt;tr&gt;&lt;td&gt;…</text>
+  <text x="60" y="216" fill="#f85149" font-size="11" font-family="monospace">  &lt;pre&gt;&lt;code&gt;def f():</text>
+  <text x="60" y="234" fill="#f85149" font-size="11" font-family="monospace">    return x&lt;/code&gt;</text>
+  <text x="60" y="252" fill="#6e7681" font-size="11" font-family="monospace">  prose crammed into</text>
+  <text x="60" y="270" fill="#6e7681" font-size="11" font-family="monospace">  one giant line…</text>
+  <text x="60" y="288" fill="#6e7681" font-size="11" font-family="monospace">  &lt;ul&gt;&lt;li&gt;…&lt;li&gt;…</text>
+  <text x="60" y="306" fill="#6e7681" font-size="11" font-family="monospace">  share widgets, ads</text>
+  <text x="60" y="324" fill="#6e7681" font-size="11" font-family="monospace">&lt;/div&gt;</text>
+  <text x="165" y="360" text-anchor="middle" fill="#8b949e" font-size="11">markup soup, boilerplate,</text>
+  <text x="165" y="376" text-anchor="middle" fill="#8b949e" font-size="11">shredded code, run-on prose</text>
+  <line x1="305" y1="260" x2="375" y2="260" stroke="#58a6ff" stroke-width="2"/>
+  <polygon points="375,260 363,254 363,266" fill="#58a6ff"/>
+  <text x="340" y="248" text-anchor="middle" fill="#58a6ff" font-size="11" font-weight="600">harvest</text>
+  <rect x="380" y="95" width="280" height="330" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="520" y="122" text-anchor="middle" fill="#58a6ff" font-size="14" font-weight="600">REBUILD PIPELINE</text>
+  <g font-size="12" fill="#e6edf3">
+    <rect x="398" y="138" width="244" height="30" rx="6" fill="#0d1117" stroke="#1f6feb"/>
+    <text x="410" y="157">junk gate — banners, stubs, nav</text>
+    <rect x="398" y="176" width="244" height="30" rx="6" fill="#0d1117" stroke="#1f6feb"/>
+    <text x="410" y="195">code fences preserved whole</text>
+    <rect x="398" y="214" width="244" height="30" rx="6" fill="#0d1117" stroke="#1f6feb"/>
+    <text x="410" y="233">tables → markdown tables</text>
+    <rect x="398" y="252" width="244" height="30" rx="6" fill="#0d1117" stroke="#1f6feb"/>
+    <text x="410" y="271">nested lists rebuilt with depth</text>
+    <rect x="398" y="290" width="244" height="30" rx="6" fill="#0d1117" stroke="#1f6feb"/>
+    <text x="410" y="309">prose reflowed into paragraphs</text>
+    <rect x="398" y="328" width="244" height="30" rx="6" fill="#0d1117" stroke="#1f6feb"/>
+    <text x="410" y="347">watchdog: re-extract if degraded</text>
+  </g>
+  <text x="520" y="386" text-anchor="middle" fill="#8b949e" font-size="11">quality audit + golden-set eval gate</text>
+  <text x="520" y="402" text-anchor="middle" fill="#8b949e" font-size="11">extraction may improve, never regress</text>
+  <line x1="665" y1="260" x2="735" y2="260" stroke="#3fb950" stroke-width="2"/>
+  <polygon points="735,260 723,254 723,266" fill="#3fb950"/>
+  <text x="700" y="248" text-anchor="middle" fill="#3fb950" font-size="11" font-weight="600">index</text>
+  <rect x="740" y="95" width="270" height="150" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="875" y="120" text-anchor="middle" fill="#3fb950" font-size="13" font-weight="600">FOR YOU — THE DASHBOARD</text>
+  <rect x="756" y="132" width="238" height="98" rx="6" fill="#0d1117" stroke="#21262d"/>
+  <text x="768" y="152" fill="#e6edf3" font-size="11">FTS5 — full-text search</text>
+  <text x="768" y="170" fill="#7ee787" font-size="11" font-family="monospace">| rank | score |</text>
+  <text x="768" y="186" fill="#7ee787" font-size="11" font-family="monospace">|------|-------|</text>
+  <text x="768" y="202" fill="#7ee787" font-size="11" font-family="monospace">| bm25 |  0.92 |</text>
+  <text x="768" y="220" fill="#d2a8ff" font-size="11" font-family="monospace">def f(): return x   intact</text>
+  <rect x="740" y="270" width="270" height="155" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="875" y="295" text-anchor="middle" fill="#d2a8ff" font-size="13" font-weight="600">FOR THE AI — RECALL</text>
+  <rect x="756" y="307" width="238" height="103" rx="6" fill="#0d1117" stroke="#21262d"/>
+  <text x="768" y="327" fill="#8b949e" font-size="11">chunk returned mid-task:</text>
+  <text x="768" y="345" fill="#d2a8ff" font-size="11" font-family="monospace">"…porter stemmer tokenizer,</text>
+  <text x="768" y="361" fill="#d2a8ff" font-size="11" font-family="monospace"> BM25 ranking…" + full code</text>
+  <text x="768" y="377" fill="#d2a8ff" font-size="11" font-family="monospace">  block, never split</text>
+  <text x="768" y="398" fill="#8b949e" font-size="11">structured, cited, trustworthy</text>
+  <text x="520" y="470" text-anchor="middle" fill="#e6edf3" font-size="14" font-weight="600">Same rebuilt page. Beautiful for the human. Grounded for the model.</text>
+  <text x="520" y="494" text-anchor="middle" fill="#8b949e" font-size="12">library-lane-rag · mechanisms only — stock your own shelves</text>
+</svg>
