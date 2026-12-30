@@ -295,6 +295,26 @@ A structured record of what each shipped change fixed or added — newest
 first. Each entry names the commit, the problem it solved, and the user-
 visible effect.
 
+### 2026-12-30 — exploration-strategy review · research note
+
+**Problem.** Merge-diversification fixes tier starvation, but is it the best
+design? Literature review against the fleet's measured behavior.
+
+**Findings.** (1) Bandit literature (Thompson sampling vs epsilon-greedy vs
+UCB1, multi-seed regret benchmarks) favors posterior-based exploration over a
+fixed epsilon floor. (2) arXiv 2605.14241 (latency-quality routing for
+functionally equivalent providers) shows query-specific routing dominates any
+fixed-provider policy under non-stationary load - the closest published analog
+to a multi-engine search fleet. (3) SearXNG docs confirm engine suspensions
+(429/CAPTCHA) are upstream anti-abuse responses; engine timeouts are
+configurable at documented defaults.
+
+**Verdict.** Keep merge-diversification as the fairness mechanism; upgrade
+tier selection from epsilon-shuffle to per-tier Beta-posterior Thompson
+sampling as the next iteration; re-measure per-container engine reachability
+periodically (engine bans fluctuate); gate the merge for latency-sensitive
+callers if needed.
+
 ### 2026-12-30 — tier diversification + crash guard · search-aggregator
 
 **Problem.** The cascade returned on the first clean hit, so the highest-success
