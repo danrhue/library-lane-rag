@@ -1,6 +1,6 @@
 # library-lane-rag
 
-![library-lane-rag — your AI's library, checked in milliseconds. Self-hosted search aggregation and curated-source RAG: mechanisms only.] (docs/img/social-preview.png)
+![library-lane-rag — your AI's library, checked in milliseconds. Self-hosted search aggregation and curated-source RAG: mechanisms only.](docs/img/social-preview.png)
 
 Self-hosted **search aggregation** and **curated-source index ingestion** mechanisms —
 the software only. No search engines are bundled (bring your own: SearXNG, rustxng,
