@@ -14,7 +14,7 @@ Design direction (from fleet web research, 2027 trends):
 
 Runs as a systemd service. Read-only against the stack.
 """
-import json, os, time, urllib.parse, urllib.request, html, socket
+import json, os, re, time, urllib.parse, urllib.request, html, socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # Nodes to poll for /tiers + /engines, as [(name, ip), ...] pairs.
@@ -40,10 +40,11 @@ def _get(url, timeout=FETCH_TIMEOUT):
         return json.loads(r.read().decode("utf-8", "replace"))
 
 
-def collect():
+def collect(apage=1):
     nodes = {}
     for name, ip in NODES:
-        entry = {"reachable": False, "tiers": None, "engines": None, "error": ""}
+        entry = {"reachable": False, "tiers": None, "engines": None,
+                 "error": "", "ip": ip}
         try:
             entry["tiers"] = _get("http://%s:%d/tiers" % (ip, AGG_PORT), timeout=FETCH_TIMEOUT)
             entry["engines"] = _get("http://%s:%d/engines" % (ip, AGG_PORT), timeout=FETCH_TIMEOUT)
@@ -51,6 +52,83 @@ def collect():
         except Exception as e:
             entry["error"] = str(e)[:100]
         nodes[name] = entry
+
+    # ingest events: the index server logs every successful write; surface
+    # them in the activity feed too so no source addition is invisible.
+    # Defensive typing: malformed log entries must never break the feed.
+    ingest_evs = []
+    try:
+        st = _get(FLEETDEX + "/stats", timeout=12)  # stats can be slow under load
+        _log = st.get("log") if isinstance(st, dict) else None
+        if not isinstance(_log, list):
+            _log = []
+        for entry in _log[-200:]:
+            if not isinstance(entry, dict):
+                continue
+            msg = entry.get("msg", "")
+            if not isinstance(msg, str):
+                continue
+            if msg.startswith(("ingest/source:", "ingest/research:",
+                               "ingest/harvest:", "ingest/read:", "harvest:")):
+                kind, rest = msg.split(":", 1)
+                rest = rest.strip()
+                # research lines lead with the stored url then " | topic (stats)"
+                if " | " in rest:
+                    qval, note = rest.split(" | ", 1)
+                    qval, note = qval.strip(), note.strip()
+                else:
+                    # url/topic first token, then any parenthesised stats suffix
+                    _m = re.match(r"^(\S+?)\s*\((?:cached,\s*)?\d+w.*\)$", rest)
+                    try:
+                        if _m:
+                            qval, note = _m.group(1), rest[_m.end():].strip()
+                        else:
+                            qval, note = rest, ""
+                    except Exception:
+                        qval, note = rest, ""
+                ingest_evs.append({"ts": entry.get("ts", 0), "tier": "ingest",
+                                   "q": qval[:200], "n": 0,
+                                   "node": "index", "ingest_kind": kind,
+                                   "read_note": note})
+    except Exception:
+        pass
+
+    # fleet-wide activity feed: pull the requested page of /events from EVERY
+    # reachable node so the console shows all nodes' searches, not just one.
+    feed = []
+    feed_total = 0
+    feed_pages = 1
+    for name, entry in nodes.items():
+        if not entry.get("reachable"):
+            continue
+        try:
+            pd = _get("http://%s:%d/events?page=%d" % (entry.get("ip", ""), AGG_PORT, apage),
+                      timeout=FETCH_TIMEOUT + 2)
+            for ev in (pd.get("events") or []):
+                if not isinstance(ev, dict):
+                    continue
+                ev = dict(ev)
+                ev.setdefault("node", name)
+                ev["_src_node"] = name
+                feed.append(ev)
+            feed_total += int(pd.get("total") or 0)
+            feed_pages = max(feed_pages, int(pd.get("pages") or 1))
+        except Exception:
+            pass
+    # de-dupe ingest entries (the log repeats across polls)
+    _seen = set()
+    _uniq = []
+    for e in ingest_evs:
+        k = (e["ts"], e["q"])
+        if k not in _seen:
+            _seen.add(k)
+            _uniq.append(e)
+    feed.extend(_uniq)
+    feed.sort(key=lambda e: e.get("ts", 0), reverse=True)
+    STATE["events_feed"] = feed
+    STATE["events_feed_page"] = apage
+    STATE["events_feed_total"] = feed_total
+    STATE["events_feed_pages"] = feed_pages
     try:
         STATE["fleetdex"] = _get(FLEETDEX + "/stats", timeout=FETCH_TIMEOUT)
     except Exception:
@@ -562,33 +640,20 @@ def render_home(apage=1):
         p.append("".join(c))
     p.append("</div>")
 
-    events_node = None; events_ip = None
-    for name, ip in NODES:
-        if nodes.get(name, {}).get("reachable"):
-            events_node = name; events_ip = ip
-            break
+    # fleet-wide feed (merged from every reachable node's /events + the
+    # index server's ingest log, collected in collect())
     p.append("<div class='grid32'><div>")
 
     ac = []
     ac.append("<div class='card'><h2>Activity history")
-    if events_node:
-        ac.append(" &mdash; %s" % html.escape(events_node))
+    ac.append(" &mdash; fleet-wide (all nodes)")
     ac.append("</h2>")
-    page_events, page_total, page_num, page_pages = [], 0, 1, 1
-    if events_node:
-        evs = nodes[events_node].get("tiers", {}).get("recent_events", [])
-        page_events, page_total, page_num, page_pages = evs, len(evs), 1, 1
-        try:
-            pd = _get("http://%s:%d/events?page=%d" % (events_ip, AGG_PORT, apage),
-                      timeout=FETCH_TIMEOUT + 2)
-            page_events = pd.get("events", evs)
-            page_total = pd.get("total", len(evs))
-            page_num = pd.get("page", apage)
-            page_pages = pd.get("pages", 1) or 1
-        except Exception:
-            pass
-    # newest first, always (rolling-window fallback arrives oldest-last)
-    page_events = sorted(page_events, key=lambda e: e.get("ts", 0), reverse=True)
+    feed = STATE.get("events_feed") or []
+    page_num = STATE.get("events_feed_page") or 1
+    page_total = STATE.get("events_feed_total") or len(feed)
+    page_pages = STATE.get("events_feed_pages") or 1
+    page_events = feed
+    # newest first, always (per-node feeds already sorted in collect())
     # collapse same-family paraphrases: one row per q_family, variants folded in
     page_events, _fam_n = _family_group(page_events)
     ac.append("<div class='muted' style='margin-bottom:8px'>%d events%s &middot; page %d/%d</div>"
@@ -603,10 +668,14 @@ def render_home(apage=1):
             degraded = ev.get("degraded", False)
             quality = ev.get("quality")
             is_research = (tier == "research")
-            failed = (n == 0 and not is_research)
+            is_read = (tier == "direct-read")
+            is_ingest = (tier == "ingest")
+            failed = (n == 0 and not is_research and not is_read and not is_ingest)
             cls = "ev research" if is_research else ("ev fail" if (failed or degraded) else "ev")
             qgrade = _letter_grade_local(quality) if quality is not None else None
-            badge = " <span class='pill research'>RESEARCH</span>" if is_research else ""
+            badge = " <span class='pill research'>RESEARCH</span>" if is_research else (
+                    " <span class='pill'>READ</span>" if is_read else (
+                    " <span class='pill'>INGEST</span>" if is_ingest else ""))
             gbadge = (" <span class='pct'>q%.2f</span>" % quality) if quality is not None else ""
             warn = " <span class='pill warn'>degraded</span>" if degraded else ""
             research_note = ""
@@ -614,11 +683,28 @@ def render_home(apage=1):
                 research_note = " <span class='muted'>(%d nodes)</span>" % ev.get("research", {}).get("nodes_queried", 0)
             node_note = ""
             ev_node = ev.get("node"); ev_pref = ev.get("preferred_engine")
-            if ev_node and not is_research:
+            if is_read:
+                _rn = ev.get("read_note") or ""
+                node_note = " <span class='muted'>(direct fetch%s)</span>" % (
+                    (" -- " + html.escape(str(_rn))) if _rn else "")
+                if ev_node:
+                    node_note += " <span class='muted'>on %s</span>" % html.escape(str(ev_node))
+            elif is_ingest:
+                _rn = ev.get("read_note") or ""
+                node_note = " <span class='muted'>(%s%s)</span>" % (
+                    html.escape(str(ev.get("ingest_kind", "ingest"))),
+                    (" -- " + html.escape(str(_rn))) if _rn else "")
+            elif ev_node and not is_research:
                 node_note = " <span class='muted'>on %s</span>" % html.escape(str(ev_node))
                 if ev_pref:
                     node_note += " <span class='muted'>(tried %s)</span>" % html.escape(str(ev_pref))
-            gurl = "https://www.google.com/search?q=" + urllib.parse.quote(str(q), safe="")
+            # if the event's query IS a direct url (direct-read / ingest rows),
+            # link straight to the source instead of a Google search
+            _q = str(q).strip()
+            if _q.startswith(("http://", "https://", "fleet://")):
+                gurl = _q
+            else:
+                gurl = "https://www.google.com/search?q=" + urllib.parse.quote(_q, safe="")
             qattr = html.escape(str(q), quote=True)
             famn = ev.get("family_groups", 0)
             famnote = (" <span class='pill'>%d variants</span>" % famn) if famn and famn > 1 else ""
@@ -639,7 +725,7 @@ def render_home(apage=1):
                 tog_html = "<button class='evtoggle' data-prev='1' title='show all results received'>&#128196; results (" + str(len(items)) + ")</button>"
             qesc = html.escape(str(q))
             ac.append("<div class='" + cls + "'><span class='meta'>" + when + "</span>" + (badge + famnote)
-                      + " <a class='q' href='" + gurl + "' target='_blank' rel='noopener' title='open on Google'>&ldquo;" + qesc + "&rdquo;</a>"
+                      + " <a class='q' href='" + gurl + "' target='_blank' rel='noopener' title='" + ("open source" if _q.startswith(("http://", "https://", "fleet://")) else "open on Google") + "'>&ldquo;" + qesc + "&rdquo;</a>"
                       + "<button class='copyq' data-q='" + qattr + "' title='copy query'>&#128203;</button>" + tog_html
                       + " &rarr; <b>" + html.escape(str(tier)) + "</b> n=" + str(n)
                       + warn + gbadge + research_note + node_note + qused_note + "</div>")
@@ -1551,7 +1637,12 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            collect()
+            _ap = 1
+            for _k, _v in urllib.parse.parse_qs(qs.query).items():
+                if _k == "apage":
+                    try: _ap = max(1, int(_v[0]))
+                    except Exception: _ap = 1
+            collect(apage=_ap)
             if qs.path == "/fleetdex":
                 self._send_html(200, render_fleetdex())
                 return

@@ -218,8 +218,8 @@ def _ts(epoch):
 
 def _log(msg):
     _state["log"].append({"ts": int(time.time()), "msg": msg[:200]})
-    if len(_state["log"]) > 500:
-        del _state["log"][:200]
+    if len(_state["log"]) > 6000:
+        del _state["log"][:3000]
 
 
 # ---------------------------------------------------------------- schema migrations (Tier A2)
@@ -2233,6 +2233,20 @@ def _record_gap(q, toks, rows):
     meaningful = [t for t in toks if t not in _GAP_STOPWORDS]
     if not meaningful:
         return
+    # Never record internal/synthetic queries as gaps: hash slugs, fleet://
+    # URLs, localhost/IP addresses, or single-token hex identifiers are not
+    # real coverage gaps -- recording them poisons the gap queue and any
+    # scheduled gap-closer re-searches them forever.
+    _ql = q.lower().strip()
+    if (_ql.startswith("fleet://") or _ql.startswith("http://")
+            or _ql.startswith("https://") or "127.0.0.1" in _ql
+            or "localhost" in _ql):
+        return
+    import re as _re
+    if _re.fullmatch(r"[0-9a-f]{8,}", _ql):
+        return
+    if len(meaningful) == 1 and _re.fullmatch(r"[0-9a-f]{6,}", meaningful[0]):
+        return
     try:
         min_results = int(os.environ.get("FLEETDEX_GAP_MIN_RESULTS", "2"))
     except Exception:
@@ -4021,6 +4035,21 @@ class Handler(BaseHTTPRequestHandler):
             u = urllib.parse.urlsplit(_v1p2 + ("?" + u.query if u.query else ""))
         if not self._rate_gate():
             return
+        # internal feed-log endpoint: lets same-host tools (e.g. a fleet
+        # reader running in its own process) push ingest-log lines into THIS
+        # server's ring so the dashboard activity feed sees them. Localhost
+        # only by design; no auth needed since only local tools call it.
+        if u.path == "/_feedlog":
+            if self._client_ip() not in ("127.0.0.1", "::1"):
+                self._json(403, {"error": "localhost only"}); return
+            try:
+                length = int(self.headers.get("Content-Length", 0) or 0)
+                raw = self.rfile.read(min(length, 4096)).decode("utf-8", "replace")
+            except Exception:
+                raw = ""
+            if raw.strip():
+                _log(raw.strip()[:200])
+            self._json(200, {"logged": True}); return
         if not self._auth_gate(u.path):
             return
         # size-guarded body read shared by all POST routes
@@ -4262,6 +4291,9 @@ class Handler(BaseHTTPRequestHandler):
             con.commit()
             _recount(con)
             con.close()
+            if stored:
+                _log("ingest/research: %s | %s (%dw, %d sources)"
+                     % (url, topic[:60], len(full.split()), len(sources)))
             resp = {"ok": True, "url": url, "stored": bool(stored),
                     "topic": topic, "risk": _risk["risk"],
                     "risk_flags": _risk["flags"][:4],

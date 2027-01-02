@@ -295,6 +295,49 @@ A structured record of what each shipped change fixed or added — newest
 first. Each entry names the commit, the problem it solved, and the user-
 visible effect.
 
+### 2027-01-02 — pipeline enforcement: search-only + capture-always · all daemons
+
+**Problem.** Prompt-level rules ("only search via the aggregator, capture
+every source") drift: an agent chat was observed issuing direct queries
+against the raw search backend (unlogged, often empty) and bare
+wget/curl fetches that bypassed both search logging and index capture —
+producing research runs with zero visible activity and zero ingested
+sources while the model believed it had researched.
+
+**Fix — structural enforcement at three layers, not advisory rules:**
+
+1. *searxguard* (new: `search-aggregator/fleet-searxguard.py`,
+   `deploy/fleet-searxguard.service`): reverse proxy owning the public
+   engine port. Forwards only requests carrying `X-Fleet-Agg: 1` (the
+   identity header the aggregator now attaches to local-engine calls);
+   refuses everything else with HTTP 403 + a logged violation pointing at
+   the sanctioned path. Fail-open on the guard's own errors.
+2. *Aggregator*: `/read` endpoint for direct-access logging (lanes log
+   every direct url fetch as a `direct-read` event); defensive filter so a
+   malformed tier result cannot crash the search handler.
+3. *Per-UID egress guard* (new: `deploy/fleet-egress-agent.nft`,
+   `deploy/fleet-egress-apply.sh`): nftables output restriction for the
+   agent shell user only — aggregator upstream allowlist + LAN + loopback +
+   DNS; general-web egress dropped and logged. Kill-switch file supported.
+
+**Index/console side (capture-always visibility):**
+- fleetdex: `/ingest/research` now logs per-write (`ingest/research: <url> |
+  <topic> (Nw, M sources)`); log ring raised 500 -> 6000 so burst writes are
+  not evicted between dashboard polls; new localhost-only `/_feedlog` POST
+  endpoint so same-host tools (e.g. a fleet reader in its own process) can
+  push ingest-log lines into the server ring; gap recorder now refuses
+  internal/synthetic queries (URLs, hex slugs) that previously poisoned the
+  gap queue and caused endless re-searching.
+- dashboard: activity history is now fleet-wide — merged `/events` from
+  every reachable node (real pagination, no more page-1 cap) plus INGEST /
+  READ / direct-read rows from the index log; direct-url rows link straight
+  to the source instead of a Google search.
+
+**User-visible effect:** the only productive way to research is through the
+logged pipeline; every search, direct read, and index write renders as a
+row in the activity history; drift attempts get a 403 and a log entry
+naming the violator.
+
 ### 2026-12-30 — provenance completeness layer · fleetdex
 
 **Problem.** The sources fix recorded cited URLs, but drops were still

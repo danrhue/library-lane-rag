@@ -1,0 +1,28 @@
+[Unit]
+Description=Fleet searxguard: refuse direct SearXNG queries, forward aggregator traffic (:8888 -> :8889)
+After=network-online.target searxng.service
+Wants=network-online.target
+
+# Enforcement pattern (see README "Pipeline enforcement"): the raw SearXNG
+# engine must listen on an internal port (here 127.0.0.1:8889, set via
+# GRANIAN_PORT / server.port in your searx settings) and this guard takes the
+# public port. Only requests carrying X-Fleet-Agg: 1 (set by the aggregator's
+# http_get for its local engine calls) are forwarded; anything else -- a lane,
+# chat, or model drifting onto the unlogged backend -- gets HTTP 403 with a
+# pointer to the sanctioned search path, and the refusal is logged.
+
+[Service]
+Type=simple
+User=fleetagg
+Group=fleetagg
+Environment=SEARXGUARD_BIND=0.0.0.0
+Environment=SEARXGUARD_PORT=8888
+Environment=SEARXGUARD_UPSTREAM=127.0.0.1
+Environment=SEARXGUARD_UPSTREAM_PORT=8889
+Environment=SEARXGUARD_LOG=/var/lib/fleetagg/fleet-searxguard.log
+ExecStart=/usr/bin/python3 /opt/fleet-search-stack/search-aggregator/fleet-searxguard.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

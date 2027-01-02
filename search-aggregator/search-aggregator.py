@@ -371,6 +371,11 @@ _load_node_rotation()
 def http_get(url, timeout=15, headers=None):
     h = {"User-Agent": UA, "Accept": "application/json"}
     if headers: h.update(headers)
+    # Identify our own internal calls to the local SearXNG so a fleet
+    # searxguard proxy in front of the engine forwards them; direct hits
+    # without this header can be refused as lane drift (see searxguard).
+    if url.startswith(LOCAL_SEARXNG):
+        h["X-Fleet-Agg"] = "1"
     return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout).read()
 
 def try_tier_searxng(q):
@@ -1568,6 +1573,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/fleet":
             self._json(200, self._fleet()); return
+        if parsed.path == "/read":
+            # Direct-access logging: lanes that fetch a SPECIFIC url to read
+            # its content (the sanctioned "direct fetch of a chosen url" path)
+            # log the access here so the fleet activity feed shows every source
+            # the fleet touched. This endpoint does NOT fetch or proxy anything
+            # -- it only records.
+            if self._rate_limited(): return
+            u = (params.get("url", [""])[0] or "").strip()
+            node = params.get("node", [""])[0] or None
+            note = (params.get("note", [""])[0] or "")[:200]
+            if not u.startswith("http"):
+                self._json(400, {"error": "need url starting with http"}); return
+            _log_event({"ts": int(time.time()), "q": u, "tier": "direct-read",
+                        "n": 0, "degraded": False, "quality": None,
+                        "node": node, "preferred_engine": None,
+                        "tried": [], "read_note": note})
+            self._json(200, {"logged": True, "url": u}); return
         if parsed.path == "/search":
             if self._rate_limited(): return
             q = params.get("q",[""])[0]
